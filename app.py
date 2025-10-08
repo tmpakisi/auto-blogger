@@ -1,4 +1,4 @@
-```python
+python
 import os
 import time
 import random
@@ -128,3 +128,4 @@ if __name__ == "__main__":
     threading.Thread(target=run_automation, daemon=True).start()
     app.run(host="0.0.0.0", port=port)
 ```
+
