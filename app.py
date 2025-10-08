@@ -1,131 +1,92 @@
-python
-import os
 import time
 import random
-import logging
 import requests
-from flask import Flask
-from pytrends.request import TrendReq
+from datetime import datetime
 from googleapiclient.discovery import build
 from google.oauth2.credentials import Credentials
 
-# ======================================================
-# CONFIGURATION
-# ======================================================
-BLOG_ID = "648239613645416316"
-DEESEEK_API_KEY = "sk-2afff136eb77438cb42399dc99287ee4"
+# ========== CONFIGURATION ==========
+DEEPSEEK_API_KEY = "sk-2afff136eb77438cb42399dc99287ee4"
 PEXELS_API_KEY = "VvyDilkFH2VFvHWHPLY94BRJ9cZDcS2iTRXGlOcb8OK1XmJWEmEZczgZ"
-GOOGLE_OAUTH_CLIENT_ID = "689701326899-1dvoo30dpuvnc8c7aclaf4tnsr5ij63q.apps.googleusercontent.com"
+BLOG_ID = "-648239613645416316"
+OAUTH_CLIENT_ID = "689701326899-1dvoo30dpuvnc8c7aclaf4tnsr5ij63q.apps.googleusercontent.com"
 
-POST_INTERVAL_HOURS = 3
-TOPIC_CATEGORIES = [
+# Topics to generate posts for
+TOPICS = [
     "Technology", "Sports", "Finance", "Entertainment", "Politics",
     "Health", "Lifestyle", "Travel", "Food", "Science"
 ]
-POSTS_PER_RUN = 5
 
-# ======================================================
-# LOGGER SETUP
-# ======================================================
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("AutoBlogger")
+# ==================================
 
-# ======================================================
-# INITIALIZE FLASK APP
-# ======================================================
-app = Flask(__name__)
+def get_trending_topic(topics):
+    """Pick a random topic to simulate a Google Trends fetch."""
+    return random.choice(topics)
 
-# ======================================================
-# GOOGLE TRENDS FETCHING (SAFE)
-# ======================================================
-def get_trending_keywords(limit=10):
-    pytrends = TrendReq(hl="en-US", tz=360)
-    try:
-        df = pytrends.trending_searches(pn="united_states")
-        return df[0].head(limit).tolist()
-    except Exception as e:
-        logger.error(f"Google Trends fetch failed ({e}), using fallback keywords.")
-        return random.sample(TOPIC_CATEGORIES, min(limit, len(TOPIC_CATEGORIES)))
-
-# ======================================================
-# IMAGE FETCHING FROM PEXELS
-# ======================================================
-def get_image_for_topic(topic):
-    try:
-        headers = {"Authorization": PEXELS_API_KEY}
-        res = requests.get(f"https://api.pexels.com/v1/search?query={topic}&per_page=1", headers=headers)
-        data = res.json()
-        return data["photos"][0]["src"]["medium"] if data.get("photos") else None
-    except Exception as e:
-        logger.error(f"Pexels error: {e}")
-        return None
-
-# ======================================================
-# CONTENT GENERATION USING DEEPSEEK API
-# ======================================================
 def generate_post_content(topic):
-    try:
-        prompt = f"Write a detailed blog post about {topic}, including insights, facts, and real-world relevance."
-        headers = {"Authorization": f"Bearer {DEESEEK_API_KEY}"}
-        payload = {"model": "deepseek-chat", "input": prompt}
-        response = requests.post("https://api.deepseek.com/v1/chat/completions", json=payload, headers=headers)
+    """Generate post text using DeepSeek API."""
+    prompt = f"Write a 500-word engaging blog post about the latest trends in {topic}. Make it informative and SEO friendly."
+
+    url = "https://api.deepseek.com/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {DEEPSEEK_API_KEY}", "Content-Type": "application/json"}
+    data = {
+        "model": "deepseek-chat",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.7
+    }
+
+    response = requests.post(url, headers=headers, json=data)
+    if response.status_code == 200:
         content = response.json()["choices"][0]["message"]["content"]
         return content
-    except Exception as e:
-        logger.error(f"DeepSeek generation failed: {e}")
-        return f"{topic} is currently trending! Learn more about it online."
+    else:
+        print("DeepSeek error:", response.text)
+        return f"Error generating content for {topic}"
 
-# ======================================================
-# POSTING TO BLOGGER
-# ======================================================
-def post_to_blogger(title, content, image_url=None):
-    try:
-        creds = Credentials.from_authorized_user_file("token.json")
-        service = build("blogger", "v3", credentials=creds)
+def get_image_url(topic):
+    """Fetch a random image from Pexels related to the topic."""
+    headers = {"Authorization": PEXELS_API_KEY}
+    params = {"query": topic, "per_page": 1}
+    response = requests.get("https://api.pexels.com/v1/search", headers=headers, params=params)
+    if response.status_code == 200:
+        photos = response.json().get("photos", [])
+        if photos:
+            return photos[0]["src"]["medium"]
+    return None
 
-        body = {
-            "kind": "blogger#post",
-            "blog": {"id": BLOG_ID},
-            "title": title,
-            "content": f"<img src='{image_url}' style='max-width:100%;'/><br>{content}" if image_url else content,
-        }
+def post_to_blogger(title, content, image_url):
+    """Post content to Blogger using Google API."""
+    # Placeholder for OAuth credentials (replace with your token JSON)
+    creds = Credentials.from_authorized_user_file("token.json")
 
-        service.posts().insert(blogId=BLOG_ID, body=body, isDraft=False).execute()
-        logger.info(f"✅ Posted: {title}")
-    except Exception as e:
-        logger.error(f"Blogger post failed: {e}")
+    service = build("blogger", "v3", credentials=creds)
+    body = {
+        "kind": "blogger#post",
+        "blog": {"id": BLOG_ID},
+        "title": title,
+        "content": f'<img src="{image_url}" alt="{title}"><br>{content}'
+    }
 
-# ======================================================
-# MAIN AUTOMATION LOGIC
-# ======================================================
-def run_automation():
-    logger.info("Starting automated blog post run...")
+    post = service.posts().insert(blogId=BLOG_ID, body=body, isDraft=False).execute()
+    print(f"✅ Posted: {title} → {post['url']}")
 
-    trending_topics = get_trending_keywords(limit=POSTS_PER_RUN)
-    for topic in trending_topics:
-        image = get_image_for_topic(topic)
+def main():
+    while True:
+        print(f"\n⏰ Running at {datetime.now()}...")
+        topic = get_trending_topic(TOPICS)
+        print(f"🧠 Generating post for: {topic}")
+
         content = generate_post_content(topic)
-        post_to_blogger(topic, content, image)
+        image_url = get_image_url(topic)
 
-    logger.info(f"Sleeping for {POST_INTERVAL_HOURS} hours...")
-    time.sleep(POST_INTERVAL_HOURS * 3600)
-    run_automation()  # Recursive auto-loop
+        if image_url:
+            post_to_blogger(topic, content, image_url)
+        else:
+            print("⚠️ No image found, skipping post.")
 
-# ======================================================
-# WEB ROUTE (Render keeps this alive)
-# ======================================================
-@app.route("/")
-def home():
-    return "✅ Auto Blogger is running on Render and posting every 3 hours!"
+        # Wait 3 hours before next post (10800 seconds)
+        print("😴 Sleeping 3 hours...\n")
+        time.sleep(10800)
 
-# ======================================================
-# APP STARTUP
-# ======================================================
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 5000))
-    # Run automation in background
-    import threading
-    threading.Thread(target=run_automation, daemon=True).start()
-    app.run(host="0.0.0.0", port=port)
-
-
+    main()
